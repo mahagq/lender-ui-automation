@@ -89,10 +89,16 @@ Resume From Current URL
     ELSE IF    '/down-payment-status/' in '${cur_url}'
         Log    Already past Down Payment — on status page    console=True
     ELSE
-        Log    Already past Down Payment entirely — proceeding to final steps    console=True
+        Log    Already past the Down Payment page — not paying it from this run    console=True
     END
 
-    Log    ✅ Down payment complete    console=True
+    ${paid}=    Down Payment Is Recorded    ${app_id}
+    IF    ${paid}
+        Log    ✅ Down payment recorded in DB (successful UPFRONT payment) for ${app_id}    console=True
+    ELSE
+        Log    ⚠ Down payment NOT recorded in DB for ${app_id} — it was SKIPPED (tracker bypass jumped past it), not paid    console=True
+        Set Test Message    Down payment not recorded for ${app_id}: step skipped, not paid
+    END
 
     # Re-check: we may already be well past Down Payment (e.g. resuming straight into
     # /additional-details/) — don't blindly call Enter Final Steps If Present, which

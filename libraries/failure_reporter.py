@@ -23,6 +23,23 @@ from robot.libraries.BuiltIn import BuiltIn
 
 ROBOT_LISTENER_API_VERSION = 3
 
+# The five steps shown in the daily report, in report order.
+_STEP_ORDER = ["Form submitted", "Lender selected", "KYC", "Mandate", "Down payment", "Selfie", "Additional information"]
+
+# keyword name (lower case) -> [(step, how it was done)]
+_STEP_KEYWORDS = {
+    "click confirm application proceed": [("Form submitted", "Confirm & Submit")],
+    "confirm application submitted successfully": [("Form submitted", "Confirm & Submit")],
+    "click lender continue button by name": [("Lender selected", "Lender page")],
+    "bypass kyc via database": [("KYC", "DB bypass")],
+    "bypass mandate via database": [("Mandate", "DB bypass")],
+    "complete down payment step": [("Down payment", "Down payment page")],
+    "complete razorpay payment via upi for app": [("Down payment", "Razorpay UPI")],
+    "bypass selfie via database": [("Selfie", "DB bypass")],
+    "complete nach and selfie step": [("Mandate", "Mandate page"), ("Selfie", "Selfie page")],
+    "complete additional details step": [("Additional information", "Form")],
+}
+
 # (regex on error text, headline, likely cause / what to check)
 _RULES = [
     (r"Can't connect to MySQL|OperationalError|Lost connection to MySQL",
@@ -239,6 +256,7 @@ class failure_reporter:
         self.stack, self.stages, self.failures = [], [], []
         self.in_teardown, self.screenshot, self.page, self.meta = False, None, {}, {}
         self.api_failures = []
+        self.steps = {}
         self.test_name = data.name
         self.t0 = time.time()
 
@@ -261,6 +279,19 @@ class failure_reporter:
                 self.stages.append({"stage": str(stage), "t": round(time.time() - self.t0, 1)})
             self._snapshot_meta()
 
+        for step, how in _STEP_KEYWORDS.get(name, []):
+            try:
+                secs = result.elapsed_time.total_seconds()
+            except Exception:
+                secs = 0.0
+            prev = self.steps.get(step, {"secs": 0.0})
+            self.steps[step] = {
+                "status": "FAILED" if result.failed else "PASSED",
+                "how": how,
+                "secs": round(prev["secs"] + secs, 1),
+                "error": (result.message or "") if result.failed else "",
+            }
+
         if name in _HOOK_AFTER and not result.failed:
             self._install_net_hook()
 
@@ -279,8 +310,40 @@ class failure_reporter:
         if self.stack:
             self.stack.pop()
 
+    def _check_lender(self):
+        """Compare the lender the application was actually assigned in the DB with the one requested."""
+        st = self.steps.get("Lender selected")
+        app_id, wanted = self.meta.get("app_id"), self.meta.get("lender")
+        if not st or st["status"] != "PASSED" or not app_id or not wanted:
+            return
+        try:
+            import sys
+            sys.path.insert(0, str(Path(__file__).parent))
+            import kyc_bypass_db
+            conn = kyc_bypass_db._connect()
+            try:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        "SELECT m.name FROM gq_migrate.gq_application_compliance_mapping a "
+                        "JOIN gq_migrate.gq_internal_lender_master m ON m.id = a.lender_id "
+                        "WHERE a.application_id = %s ORDER BY a.id DESC LIMIT 1", (app_id,))
+                    row = cur.fetchone()
+            finally:
+                conn.close()
+        except Exception:
+            return
+        if not row:
+            return
+        got = row["name"]
+        if wanted.split()[0].lower() != got.split()[0].lower():
+            st.update(status="FAILED", how="Assigned %s" % got,
+                      error="Requested lender '%s' but the application was assigned '%s'" % (wanted, got))
+        else:
+            st["how"] = "Assigned %s" % got
+
     def end_test(self, data, result):
         self._snapshot_meta()
+        self._check_lender()
         failed = result.status == "FAIL"
         message = result.message or ""
         culprit = None
@@ -299,6 +362,8 @@ class failure_reporter:
             "status": result.status,
             "duration_s": round(time.time() - self.t0, 1) if self.t0 else None,
             "meta": self.meta,
+            "steps": [dict(step=s, **self.steps.get(s, {"status": "NOT RUN", "how": "", "secs": None,
+                                                         "error": ""})) for s in _STEP_ORDER],
             "stages_reached": self.stages,
             "last_stage": self.stages[-1]["stage"] if self.stages else "Login / Start",
             "where": {
@@ -339,11 +404,95 @@ class failure_reporter:
         try:
             (out / "journey_report.json").write_text(json.dumps(report, indent=2))
             (out / "journey_report.html").write_text(self._render(report))
+            (out / "email_report.html").write_text(self._render_email(report))
             print("\nJourney report: %s" % (out / "journey_report.html"))
         except Exception as exc:  # reporting must never break the run
             print("failure_reporter: could not write report: %s" % exc)
 
     # ---------- rendering ----------
+    @staticmethod
+    def _steps_table(r):
+        """Five-step status table with inline styles (works in both the HTML report and an email)."""
+        e = html.escape
+        colour = {"PASSED": "#1b7f3b", "FAILED": "#c62828", "NOT RUN": "#7b8794"}
+        rows = ""
+        for n, s in enumerate(r["steps"], 1):
+            bad = s["status"] == "FAILED"
+            secs = s["secs"]
+            took = "%d:%02d" % divmod(int(secs), 60) if secs is not None else "&mdash;"
+            rows += (
+                "<tr style='border-bottom:1px solid #eee;%s'><td>%d</td><td>%s</td>"
+                "<td style='color:%s;font-weight:bold'>%s</td><td>%s</td><td>%s</td></tr>" % (
+                    "background:#fdecea;" if bad else "", n, ("<b>%s</b>" if bad else "%s") % e(s["step"]),
+                    colour[s["status"]], s["status"], e(s["how"]) or "&mdash;", took))
+        return (
+            "<table width='100%%' cellpadding='8' cellspacing='0' style='font-size:13px;"
+            "border-collapse:collapse'><tr style='background:#f0f2f5;font-weight:bold'><td>#</td><td>Step</td>"
+            "<td>Status</td><td>How</td><td>Time</td></tr>%s</table>" % rows)
+
+    def _render_email(self, r):
+        e = html.escape
+        meta, w = r["meta"], r["where"]
+        ok = r["status"] == "PASS"
+        failed = [s for s in r["steps"] if s["status"] == "FAILED"]
+        pan = meta.get("pan") or ""
+        pan = (pan[:5] + "****" + pan[-1:]) if len(pan) == 10 else (pan or "-")
+        if ok and failed:
+            title, colour = "PASSED, but %s needs a look" % failed[0]["step"], "#b45309"
+        elif ok:
+            title, colour = "PASSED", "#1b7f3b"
+        elif failed:
+            title, colour = "FAILED at %s" % failed[0]["step"], "#c62828"
+        else:
+            title, colour = "FAILED before the steps (%s)" % (r["last_stage"] or "start"), "#c62828"
+        err = ""
+        if failed:
+            f = failed[0]
+            first = (f["error"].splitlines() or [""])[0]
+            err = ("<div style='font-weight:bold;margin-bottom:4px'>Step %d &mdash; %s failed</div>"
+                   "<div><b>Error:</b> <code>%s</code></div>" % (
+                       _STEP_ORDER.index(f["step"]) + 1, e(f["step"]), e(first[:400])))
+        elif not ok:
+            err = ("<div style='font-weight:bold;margin-bottom:4px'>Failed outside the five steps</div>"
+                   "<div><b>Error:</b> <code>%s</code></div>" % e((r["what"].splitlines() or [""])[0][:400]))
+        if failed and ok:
+            err = ("<tr><td style='padding:0 24px 16px'><div style='background:#fff4e5;border-left:4px solid "
+                   "#b45309;padding:12px 14px;font-size:13px;line-height:1.6'>%s</div></td></tr>" % err)
+        if not ok:
+            err += ("<div><b>Why:</b> %s</div><div><b>Page when it failed:</b> %s</div>" % (
+                e(r["why"]["headline"]), e(w["page_url"] or "-")))
+            err = ("<tr><td style='padding:0 24px 16px'><div style='background:#fdecea;border-left:4px solid "
+                   "#c62828;padding:12px 14px;font-size:13px;line-height:1.6'>%s</div></td></tr>" % err)
+        api = ""
+        if r.get("api_failures"):
+            api_rows = "".join(
+                "<tr style='border-bottom:1px solid #eee'><td style='color:#c62828;font-weight:bold'>%s</td>"
+                "<td>%s %s</td></tr>" % (a["s"] or "ERR", e(a["m"]), e(a["u"][:90]))
+                for a in r["api_failures"][:10])
+            api = ("<tr><td style='padding:0 24px 16px'><div style='font-size:14px;font-weight:bold;"
+                   "margin-bottom:8px'>Failed API calls</div><table width='100%%' cellpadding='8' cellspacing='0' "
+                   "style='font-size:12px;border-collapse:collapse'>%s</table><div style='font-size:11px;"
+                   "color:#7b8794;margin-top:6px'>cURL for each is in the attached "
+                   "api_failures_curl.sh (secrets redacted).</div></td></tr>" % api_rows)
+        return (
+            "<!doctype html><html><head><meta charset='utf-8'><title>Journey report</title></head>"
+            "<body style='margin:0;background:#f4f5f7;font-family:Arial,Helvetica,sans-serif;color:#1f2933'>"
+            "<table width='100%%' cellpadding='0' cellspacing='0'><tr><td align='center' style='padding:24px 12px'>"
+            "<table width='640' cellpadding='0' cellspacing='0' style='background:#fff;border:1px solid #e1e4e8;"
+            "border-radius:8px'><tr><td style='padding:20px 24px;border-bottom:1px solid #e1e4e8'>"
+            "<div style='font-size:18px;font-weight:bold'>%(lender)s &middot; <span style='color:%(colour)s'>"
+            "%(title)s</span></div><div style='font-size:13px;color:#52606d;margin-top:4px'>%(dur)ss</div></td></tr>"
+            "<tr><td style='padding:16px 24px;font-size:13px;line-height:1.7;border-bottom:1px solid #e1e4e8'>"
+            "<b>Application:</b> %(app)s &nbsp;&middot;&nbsp; <b>Mobile:</b> %(mobile)s &nbsp;&middot;&nbsp; "
+            "<b>PAN:</b> %(pan)s</td></tr><tr><td style='padding:16px 24px'>"
+            "<div style='font-size:14px;font-weight:bold;margin-bottom:8px'>Steps</div>%(steps)s</td></tr>"
+            "%(err)s%(api)s<tr><td style='padding:14px 24px;border-top:1px solid #e1e4e8;font-size:12px;"
+            "color:#52606d'>Full report attached: journey_report.html</td></tr></table></td></tr></table>"
+            "</body></html>" % {
+                "lender": e(meta.get("lender") or "-"), "colour": colour, "title": e(title), "dur": r["duration_s"],
+                "app": e(meta.get("app_id") or "-"), "mobile": e(meta.get("mobile") or "-"), "pan": e(pan),
+                "steps": self._steps_table(r), "err": err, "api": api})
+
     def _render(self, r):
         e = html.escape
         ok = r["status"] == "PASS"
@@ -475,6 +624,7 @@ ol.tl{list-style:none;margin:0;padding:0}.tl li{display:flex;gap:12px;position:r
 <div class=stat><span>App ID</span><b>%(app)s</b></div><div class=stat><span>Lender</span><b>%(lender)s</b></div>
 <div class=stat><span>PAN</span><b>%(pan)s</b></div><div class=stat><span>Mobile</span><b>%(mobile)s</b></div>
 <div class=stat><span>Duration</span><b>%(dur)ss</b></div></div>
+<section class=card><h2>Steps</h2>%(steps)s</section>
 %(detail)s
 %(api)s
 <section class=card><h2>Journey stages</h2><ol class=tl>%(stages)s</ol></section>
@@ -489,4 +639,5 @@ btn.textContent='Copied';setTimeout(function(){btn.textContent='Copy cURL'},1500
             "test": e(r["test"]), "sub": sub, "pill": pill,
             "app": e(meta.get("app_id") or "—"), "lender": e(meta.get("lender") or "—"),
             "pan": e(meta.get("pan") or "—"), "mobile": e(meta.get("mobile") or "—"),
-            "dur": r["duration_s"], "detail": detail, "api": api_html, "stages": stages}
+            "dur": r["duration_s"], "detail": detail, "api": api_html, "stages": stages,
+            "steps": self._steps_table(r)}

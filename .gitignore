@@ -44,3 +44,7 @@ Thumbs.db
 
 # Recordings (local dev artifacts)
 recordings/
+
+# PAN pools hold real PANs - keep them out of git (see Jenkinsfile)
+data/pan_pools/*.csv
+data/pan_pools/.used_state.json

@@ -158,6 +158,9 @@ ${MANUAL_SUBMIT}                      ${False}
 # How long to wait for the user to manually submit before giving up.
 ${MANUAL_SUBMIT_TIMEOUT}              900s
 
+# Login mobile for a fresh journey. Empty = random 10-digit; override with --variable APP_LOGIN_MOBILE:98xxxxxxxx
+${APP_LOGIN_MOBILE}           %{APP_LOGIN_MOBILE=${EMPTY}}
+
 # Applicant (parent/guardian) details
 ${APP_FIRST_NAME}             MAMANI
 ${APP_LAST_NAME}              DAS

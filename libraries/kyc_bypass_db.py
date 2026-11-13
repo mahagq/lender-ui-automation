@@ -36,11 +36,15 @@ _PROVIDER_KEYWORDS = (
 # Maps lender display names (as passed by tests) to the exact name stored in gq_internal_lender_master.
 # Add an entry whenever the UI name differs from the DB name.
 _DB_LENDER_NAME_MAP = {
-    "ratnaafin capital": "RCPL",
-    "ratnaafin": "RCPL",
-    "rcpl": "RCPL",
+    "ratnaafin capital": "Ratnaafin Capital Pvt Ltd Lite",
+    "ratnaafin capital pvt ltd lite": "Ratnaafin Capital Pvt Ltd Lite",
+    "ratnaafin": "Ratnaafin Capital Pvt Ltd Lite",
+    "rcpl": "Ratnaafin Capital Pvt Ltd Lite",
     "mirae asset": "Mirae",
     "mirae": "Mirae",
+    "tata capital": "Tata Capital Limited",
+    "tata capital limited": "Tata Capital Limited",
+    "tcl": "Tata Capital Limited",
 }
 
 
@@ -516,5 +520,22 @@ def bypass_mandate_via_database(mobile, app_id):
     except Exception as exc:
         conn.rollback()
         raise RuntimeError(f"Mandate DB bypass rolled back: {exc}") from exc
+    finally:
+        conn.close()
+
+
+@keyword("Down Payment Is Recorded")
+def down_payment_is_recorded(app_id):
+    """True only if a successful gateway UPFRONT payment exists for app_id (read-only check)."""
+    conn = _connect()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT 1 FROM gq_migrate.gq_internal_payment_transaction_logs "
+                "WHERE application_id = %s AND transaction_type = 'UPFRONT' AND is_success = 1 "
+                "AND deleted_on IS NULL LIMIT 1",
+                (app_id,),
+            )
+            return cur.fetchone() is not None
     finally:
         conn.close()

@@ -1,0 +1,7 @@
+{
+  "Tata Capital":                   {"file": "tata_capital.csv", "reuse": false},
+  "Mirae Asset":                    {"file": "tata_capital.csv", "reuse": false},
+  "CSB Bank":                       {"file": "csb_bank.csv",     "reuse": false},
+  "Ratnaafin Capital Pvt Ltd Lite": {"file": "ratnaafin.csv",    "reuse": true},
+  "Axis Finance Ltd.":              {"file": null,               "reuse": false}
+}

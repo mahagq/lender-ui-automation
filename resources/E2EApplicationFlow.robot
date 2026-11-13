@@ -420,7 +420,7 @@ Create Full Application With Lender Assignment
     ...    ${location}=${EMPTY}    ${board}=${EMPTY}    ${academic_year}=${EMPTY}    ${plan_identifier}=${EMPTY}
     IF    ${plan_index} == 1
         Create Full Application
-        ...    ${EMPTY}    ${institute_search}    ${location}    ${board}    ${academic_year}
+        ...    ${APP_LOGIN_MOBILE}    ${institute_search}    ${location}    ${board}    ${academic_year}
         ...    ${student_first_name}    ${student_last_name}    New Admission    Sr. Kg    SD12345
         ...    ${loan_amount}    Parent/Guardian    ${applicant_first_name}    ${applicant_last_name}
         ...    ${pan_number}    Male    ${dob_year}    ${dob_month}    ${dob_day}
@@ -557,7 +557,7 @@ Perform KYC Bypass Journey
         Set Test Variable    ${JOURNEY_APP_ID}    ${_early_app_id}
     END
     Click Proceed To KYC
-    OKYC URL Should Be Active
+    Wait Until Keyword Succeeds    ${SUBMISSION_TIMEOUT}    500ms    OKYC URL Should Be Active
     ${app_id}=    Extract App ID From OKYC URL
     Set Test Variable    ${JOURNEY_APP_ID}    ${app_id}
     Set Test Variable    ${JOURNEY_STAGE}    OKYC
