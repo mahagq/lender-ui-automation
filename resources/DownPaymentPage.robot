@@ -497,6 +497,30 @@ Explore Nach Flow
     ${url}=    Complete Nach And Selfie Step    ${app_id}
     RETURN    ${url}
 
+Complete EMI Consent Call Step
+    [Arguments]    ${app_id}
+    [Documentation]
+    ...    /emi-consent-call-confirmation/{appId} — "Confirm your EMI details on a quick call".
+    ...    Clicks CALL ME NOW, then logs what the page shows next (screenshot + body text) so the
+    ...    follow-up state can be automated.
+    ${has_skip}=    Run Keyword And Return Status
+    ...    Wait For Elements State    css=:is(button, a):text-matches('^\\\\s*skip', 'i')    visible    timeout=10s
+    IF    ${has_skip}
+        Click    css=:is(button, a):text-matches('^\\\\s*skip', 'i')
+        Wait For Load State    networkidle    timeout=${TIMEOUT}
+        ${url}=    Get Url
+        Log    EMI consent — SKIP clicked, now on ${url}    console=True
+        RETURN
+    END
+    Wait For Elements State    css=button:has-text('CALL ME NOW')    visible    timeout=${LONG_TIMEOUT}
+    Click    css=button:has-text('CALL ME NOW')
+    Sleep    5s
+    Take Screenshot    filename=emi_consent_after_call_${app_id}
+    ${body}=    Get Text    css=body
+    Log    EMI consent page after CALL ME NOW:\n${body}    console=True
+    ${url}=    Get Url
+    Log    EMI consent — now on ${url}    console=True
+
 Complete Additional Details Step
     [Arguments]    ${app_id}
     [Documentation]
@@ -507,7 +531,11 @@ Complete Additional Details Step
     ...    showEmailVerification/showFatherName/showStudentId) — each is checked for
     ...    presence before acting, since not every application shows every field.
     ${url}=    Get Url
-    IF    '/additional-details/' not in '${url}'
+    IF    '/emi-consent-call-confirmation' in '${url}'
+        Complete EMI Consent Call Step    ${app_id}
+        ${url}=    Get Url
+    END
+    IF    '/additional-details/' not in '${url}' and '/emi-consent-call-confirmation' not in '${url}'
         Go To    ${BASE_URL}/additional-details/${app_id}
         Sleep    2s
     END
